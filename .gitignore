@@ -1,0 +1,9 @@
+node_modules/
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+*.log
+nes_po.db-journal
+nes_po.db-wal
+nes_po.db-shm

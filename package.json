@@ -1,0 +1,14 @@
+{
+  "name": "nes-po-wms-management",
+  "version": "1.0.0",
+  "description": "NES Purchase Order (PO), Purchase Requisition (PR - FM-PU-01/FM-PU-02) & WMS Management System",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "build": "echo \"Build complete (Zero external dependencies)\""
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "private": true
+}
