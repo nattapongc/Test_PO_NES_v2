@@ -697,62 +697,91 @@ function buildOfficialPoDocumentHtml(poData, settingsOverride = null) {
 
 // ==========================================================================
 // 4. Official PR Document Renderer (Matches Example PDF FM-PU-01 / Rev.06 100%)
+//    - Fits 100% on 1 A4 Landscape page at Scale 100% (Default Margins)
+//    - Repeats full PR format across pages when items exceed 11 rows per page
 // ==========================================================================
+
+const PR_ROWS_PER_PAGE = 11;
+const PR_MAX_VISUAL_LINES_PER_PAGE = 22;
+
+function estimatePrItemVisualLines(it) {
+  if (!it) return 1;
+  const nameLines = Math.max(1, Math.ceil(String(it.item_name_snapshot || '').length / 50));
+  const purposeLines = Math.max(1, Math.ceil(String(it.purpose || '').length / 35));
+  return Math.max(nameLines, purposeLines);
+}
+
+function paginatePrItems(items) {
+  const list = Array.isArray(items) ? items : [];
+  if (list.length === 0) {
+    return [{ entries: [], visualLines: 0 }];
+  }
+  const pages = [];
+  let currentEntries = [];
+  let currentVisualLines = 0;
+
+  list.forEach((it, idx) => {
+    const estLines = estimatePrItemVisualLines(it);
+    if (
+      currentEntries.length >= PR_ROWS_PER_PAGE ||
+      (currentEntries.length > 0 && currentVisualLines + estLines > PR_MAX_VISUAL_LINES_PER_PAGE)
+    ) {
+      pages.push({ entries: currentEntries, visualLines: currentVisualLines });
+      currentEntries = [];
+      currentVisualLines = 0;
+    }
+    currentEntries.push({ item: it, globalIndex: idx });
+    currentVisualLines += estLines;
+  });
+
+  if (currentEntries.length > 0) {
+    pages.push({ entries: currentEntries, visualLines: currentVisualLines });
+  }
+  return pages;
+}
+
+function setPrintDocumentHtml(docHtml, docType = 'po') {
+  const container = document.getElementById('print-po-container');
+  if (container) {
+    container.innerHTML = docHtml;
+    container.setAttribute('data-print-type', docType);
+  }
+  let styleEl = document.getElementById('dynamic-print-page-style');
+  if (!styleEl) {
+    styleEl = document.createElement('style');
+    styleEl.id = 'dynamic-print-page-style';
+    document.head.appendChild(styleEl);
+  }
+  if (docType === 'pr') {
+    styleEl.textContent = '@page { size: A4 landscape; margin: 5mm 7mm; }';
+  } else {
+    styleEl.textContent = '@page { size: A4 portrait; }';
+  }
+}
 
 function buildOfficialPrDocumentHtml(prData) {
   const s = STATE.settings || {};
   const items = Array.isArray(prData.items) ? prData.items : [];
   const flags = Array.isArray(prData.purpose_flags) ? prData.purpose_flags : [];
-  const minRows = 11;
-  const totalRows = Math.max(minRows, items.length);
+  const pages = paginatePrItems(items);
+  const totalPages = pages.length;
 
-  let rowsHtml = '';
   let calcSubTotal = 0;
   let hasAnyActualPrice = false;
 
-  for (let i = 0; i < totalRows; i++) {
-    const it = items[i];
-    if (it) {
-      const hasPrice = it.actual_unit_price !== null && it.actual_unit_price !== undefined && it.actual_unit_price !== '';
-      const uPrice = hasPrice ? Number(it.actual_unit_price) : null;
-      const lTotal = it.actual_line_total !== null && it.actual_line_total !== undefined && it.actual_line_total !== ''
-        ? Number(it.actual_line_total)
-        : (uPrice !== null ? uPrice * Number(it.quantity || 0) : null);
+  items.forEach(it => {
+    if (!it) return;
+    const hasPrice = it.actual_unit_price !== null && it.actual_unit_price !== undefined && it.actual_unit_price !== '';
+    const uPrice = hasPrice ? Number(it.actual_unit_price) : null;
+    const lTotal = it.actual_line_total !== null && it.actual_line_total !== undefined && it.actual_line_total !== ''
+      ? Number(it.actual_line_total)
+      : (uPrice !== null ? uPrice * Number(it.quantity || 0) : null);
 
-      if (lTotal !== null) {
-        calcSubTotal += lTotal;
-        hasAnyActualPrice = true;
-      }
-
-      rowsHtml += `
-        <tr>
-          <td style="text-align:center; height:23px;">${i + 1}</td>
-          <td>${escapeHtml(it.item_name_snapshot || '')}</td>
-          <td>${escapeHtml(it.purpose || '')}</td>
-          <td style="text-align:center;">${escapeHtml(formatPoDocDate(it.required_date))}</td>
-          <td style="text-align:center;">${Number(it.quantity || 0).toLocaleString('en-US')} ${escapeHtml(it.unit || 'PCS')}</td>
-          <td class="pr-doc-purchasing-col" style="text-align:right; color:#1d4ed8; font-weight:600;">
-            ${uPrice !== null ? formatMoney(uPrice) : ''}
-          </td>
-          <td style="text-align:right; color:#1d4ed8; font-weight:600;">
-            ${lTotal !== null ? formatMoney(lTotal) : ''}
-          </td>
-        </tr>
-      `;
-    } else {
-      rowsHtml += `
-        <tr>
-          <td style="height:23px;">&nbsp;</td>
-          <td>&nbsp;</td>
-          <td>&nbsp;</td>
-          <td>&nbsp;</td>
-          <td>&nbsp;</td>
-          <td class="pr-doc-purchasing-col">&nbsp;</td>
-          <td>&nbsp;</td>
-        </tr>
-      `;
+    if (lTotal !== null) {
+      calcSubTotal += lTotal;
+      hasAnyActualPrice = true;
     }
-  }
+  });
 
   const subTotalVal = Number(prData.po_sub_total || calcSubTotal || 0);
   const vatVal = Number(prData.po_vat_amount || (hasAnyActualPrice ? subTotalVal * 0.07 : 0));
@@ -769,176 +798,234 @@ function buildOfficialPrDocumentHtml(prData) {
     `;
   };
 
-  return `
-    <div class="pr-paper">
-      <div class="pr-doc-top-right">
-        เลขที่ใบขอซื้อ (PR No.) <span style="display:inline-block; min-width:140px; border-bottom:1px dotted #000; text-align:center; font-weight:700;">${escapeHtml(prData.pr_number || '')}</span>
-      </div>
+  let pagesHtml = '';
 
-      <div class="pr-doc-header">
-        <div class="pr-doc-logo">
-          ${s.company_logo ? `<img src="${s.company_logo}" alt="N.E.S Logo" />` : '<div style="font-weight:bold;color:#1d4ed8;">N.E.S</div>'}
-        </div>
-        <div class="pr-doc-title-center">
-          <div class="pr-doc-company-en">NAWAPHOL ENGINEERING &amp; SUPPLY CO.,LTD.</div>
-          <div class="pr-doc-subtitle-en">PURCHASING REQUESTION</div>
-        </div>
-        <div style="width:115px;"></div>
-      </div>
+  for (let pageIdx = 0; pageIdx < totalPages; pageIdx++) {
+    const pageObj = pages[pageIdx];
+    const pageEntries = pageObj.entries;
+    const isLastPage = pageIdx === totalPages - 1;
+    const showPageTotals = showPoTotals && isLastPage;
+    const blankRowCount = Math.max(
+      0,
+      Math.min(
+        PR_ROWS_PER_PAGE - pageEntries.length,
+        PR_MAX_VISUAL_LINES_PER_PAGE - pageObj.visualLines
+      )
+    );
 
-      <div class="pr-doc-meta">
-        <div class="pr-doc-meta-left">
-          <div class="pr-doc-meta-row">
-            <div class="pr-doc-meta-label">ผู้ขาย:</div>
-            <div class="pr-doc-meta-val">${escapeHtml(prData.vendor_name_snapshot || '')}</div>
-          </div>
-          <div class="pr-doc-meta-row">
-            <div class="pr-doc-meta-label">ที่อยู่:</div>
-            <div class="pr-doc-meta-val">${escapeHtml(prData.vendor_address_snapshot || '')}</div>
-          </div>
-          <div class="pr-doc-meta-row">
-            <div class="pr-doc-meta-label">TEL. &amp; FAX.</div>
-            <div class="pr-doc-meta-val">${escapeHtml(prData.vendor_tel_fax_snapshot || '')}</div>
-          </div>
+    let rowsHtml = '';
+    for (let slot = 0; slot < pageEntries.length; slot++) {
+      const { item: it, globalIndex } = pageEntries[slot];
+      const hasPrice = it.actual_unit_price !== null && it.actual_unit_price !== undefined && it.actual_unit_price !== '';
+      const uPrice = hasPrice ? Number(it.actual_unit_price) : null;
+      const lTotal = it.actual_line_total !== null && it.actual_line_total !== undefined && it.actual_line_total !== ''
+        ? Number(it.actual_line_total)
+        : (uPrice !== null ? uPrice * Number(it.quantity || 0) : null);
+
+      rowsHtml += `
+        <tr class="pr-doc-item-row">
+          <td style="text-align:center;">${globalIndex + 1}</td>
+          <td>${escapeHtml(it.item_name_snapshot || '')}</td>
+          <td>${escapeHtml(it.purpose || '')}</td>
+          <td style="text-align:center; white-space:nowrap;">${escapeHtml(formatPoDocDate(it.required_date))}</td>
+          <td style="text-align:center; white-space:nowrap;">${Number(it.quantity || 0).toLocaleString('en-US')} ${escapeHtml(it.unit || 'PCS')}</td>
+          <td class="pr-doc-purchasing-col" style="text-align:right; color:#1d4ed8; font-weight:600; white-space:nowrap;">
+            ${uPrice !== null ? formatMoney(uPrice) : ''}
+          </td>
+          <td style="text-align:right; color:#1d4ed8; font-weight:600; white-space:nowrap;">
+            ${lTotal !== null ? formatMoney(lTotal) : ''}
+          </td>
+        </tr>
+      `;
+    }
+
+    for (let b = 0; b < blankRowCount; b++) {
+      rowsHtml += `
+        <tr class="pr-doc-item-row">
+          <td>&nbsp;</td>
+          <td>&nbsp;</td>
+          <td>&nbsp;</td>
+          <td>&nbsp;</td>
+          <td>&nbsp;</td>
+          <td class="pr-doc-purchasing-col">&nbsp;</td>
+          <td>&nbsp;</td>
+        </tr>
+      `;
+    }
+
+    pagesHtml += `
+      <div class="pr-paper">
+        <div class="pr-doc-top-right">
+          เลขที่ใบขอซื้อ (PR No.) <span style="display:inline-block; min-width:140px; border-bottom:1px dotted #000; text-align:center; font-weight:700;">${escapeHtml(prData.pr_number || '')}</span>${totalPages > 1 ? `<span style="margin-left:10px; font-weight:600;">(หน้า ${pageIdx + 1}/${totalPages})</span>` : ''}
         </div>
 
-        <div class="pr-doc-meta-right">
-          <div class="pr-doc-meta-row">
-            <div class="pr-doc-meta-label">PO No.:</div>
-            <div class="pr-doc-meta-val" style="color:#1d4ed8; font-weight:700;">
-              ${escapeHtml(prData.linked_po_number || '')}
+        <div class="pr-doc-header">
+          <div class="pr-doc-logo">
+            ${s.company_logo ? `<img src="${s.company_logo}" alt="N.E.S Logo" />` : '<div style="font-weight:bold;color:#1d4ed8;">N.E.S</div>'}
+          </div>
+          <div class="pr-doc-title-center">
+            <div class="pr-doc-company-en">NAWAPHOL ENGINEERING &amp; SUPPLY CO.,LTD.</div>
+            <div class="pr-doc-subtitle-en">PURCHASING REQUESTION</div>
+          </div>
+          <div style="width:105px;"></div>
+        </div>
+
+        <div class="pr-doc-meta">
+          <div class="pr-doc-meta-left">
+            <div class="pr-doc-meta-row">
+              <div class="pr-doc-meta-label">ผู้ขาย:</div>
+              <div class="pr-doc-meta-val">${escapeHtml(prData.vendor_name_snapshot || '')}</div>
+            </div>
+            <div class="pr-doc-meta-row">
+              <div class="pr-doc-meta-label">ที่อยู่:</div>
+              <div class="pr-doc-meta-val">${escapeHtml(prData.vendor_address_snapshot || '')}</div>
+            </div>
+            <div class="pr-doc-meta-row">
+              <div class="pr-doc-meta-label">TEL. &amp; FAX.</div>
+              <div class="pr-doc-meta-val">${escapeHtml(prData.vendor_tel_fax_snapshot || '')}</div>
             </div>
           </div>
-          <div class="pr-doc-meta-row">
-            <div class="pr-doc-meta-label">วันที่:</div>
-            <div class="pr-doc-meta-val">${escapeHtml(formatPoDocDate(prData.pr_date))}</div>
+
+          <div class="pr-doc-meta-right">
+            <div class="pr-doc-meta-row">
+              <div class="pr-doc-meta-label">PO No.:</div>
+              <div class="pr-doc-meta-val" style="color:#1d4ed8; font-weight:700;">
+                ${escapeHtml(prData.linked_po_number || '')}
+              </div>
+            </div>
+            <div class="pr-doc-meta-row">
+              <div class="pr-doc-meta-label">วันที่:</div>
+              <div class="pr-doc-meta-val">${escapeHtml(formatPoDocDate(prData.pr_date))}</div>
+            </div>
+            <div class="pr-doc-meta-row">
+              <div class="pr-doc-meta-label">หน่วยงานที่สั่งซื้อ:</div>
+              <div class="pr-doc-meta-val">${escapeHtml(prData.department || '')}</div>
+            </div>
           </div>
-          <div class="pr-doc-meta-row">
-            <div class="pr-doc-meta-label">หน่วยงานที่สั่งซื้อ:</div>
-            <div class="pr-doc-meta-val">${escapeHtml(prData.department || '')}</div>
+        </div>
+
+        <table class="pr-doc-table">
+          <thead>
+            <tr>
+              <th colspan="5" style="border:none; background:transparent; padding:0;"></th>
+              <th colspan="2" class="pr-doc-purchasing-only-header">สำหรับแผนกจัดซื้อเท่านั้น</th>
+            </tr>
+            <tr>
+              <th style="width:5.5%; white-space:nowrap;">ลำดับที่</th>
+              <th style="width:32.5%;">รายการ</th>
+              <th style="width:22%;">วัตถุประสงค์</th>
+              <th style="width:9.5%;">วันที่ต้องการ<br/>ใช้งาน</th>
+              <th style="width:9.5%;">ปริมาณ</th>
+              <th style="width:11%;" class="pr-doc-purchasing-col">ราคาต่อหน่วย<br/>ที่สั่งซื้อจริง</th>
+              <th style="width:10%;">จำนวนเงิน<br/>รวมทั้งสิ้น</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rowsHtml}
+            <!-- Footer Rows inside PR Table (8 Purpose Checkboxes + Purchasing Totals) -->
+            <tr class="pr-doc-footer-row">
+              <td colspan="5" style="padding:1px 4px;">
+                <div class="pr-doc-checkbox-grid">
+                  <div>${chkBox('cutting_tools', 'Cutting Tools. (Mass, Make to order)')}</div>
+                  <div>${chkBox('consumable', 'วัสดุสิ้นเปลือง')}</div>
+                </div>
+              </td>
+              <td rowspan="3" class="pr-doc-purchasing-col" style="text-align:right; font-weight:700; vertical-align:middle;">รวม</td>
+              <td rowspan="3" style="text-align:right; font-weight:700; color:#1d4ed8; vertical-align:middle;">
+                ${showPageTotals ? formatMoney(subTotalVal) : ''}
+              </td>
+            </tr>
+            <tr class="pr-doc-footer-row">
+              <td colspan="5" style="padding:1px 4px;">
+                <div class="pr-doc-checkbox-grid">
+                  <div>${chkBox('replacement', 'ทดแทน (เสื่อมสภาพ, หมด Tool life)')}</div>
+                  <div>${chkBox('machine_oil', 'น้ำมันเครื่องจักร')}</div>
+                </div>
+              </td>
+            </tr>
+            <tr class="pr-doc-footer-row">
+              <td colspan="5" style="padding:1px 4px;">
+                <div class="pr-doc-checkbox-grid">
+                  <div>${chkBox('new_investment', 'ลงทุนใหม่ (งานใหม่, Improvement)')}</div>
+                  <div>${chkBox('material', "Mat'l")}</div>
+                </div>
+              </td>
+            </tr>
+            <tr class="pr-doc-footer-row">
+              <td colspan="5" style="padding:1px 4px;">
+                <div class="pr-doc-checkbox-grid">
+                  <div>${chkBox('make_to_order', 'งานจ้างทำ (Make to order)')}</div>
+                  <div></div>
+                </div>
+              </td>
+              <td class="pr-doc-purchasing-col" style="text-align:right; font-weight:600; white-space:nowrap;">ภาษีมูลค่าเพิ่ม 7%</td>
+              <td style="text-align:right; font-weight:600; color:#1d4ed8;">
+                ${showPageTotals ? formatMoney(vatVal) : ''}
+              </td>
+            </tr>
+            <tr class="pr-doc-footer-row">
+              <td colspan="5" style="padding:1px 4px;">
+                <div class="pr-doc-checkbox-grid">
+                  <div>${chkBox('ng', 'NG')}</div>
+                  <div></div>
+                </div>
+              </td>
+              <td class="pr-doc-purchasing-col" style="text-align:right; font-weight:700; white-space:nowrap;">รวมทั้งสิ้น</td>
+              <td style="text-align:right; font-weight:700; color:#1d4ed8;">
+                ${showPageTotals ? formatMoney(grandVal) : ''}
+              </td>
+            </tr>
+          </tbody>
+        </table>
+
+        <div class="pr-doc-sign-grid">
+          <div class="pr-doc-sign-col">
+            <div class="pr-doc-sign-line">
+              <span class="pr-doc-sign-line-label">ผู้ขอซื้อ:</span>
+              <span class="pr-doc-sign-line-val">${escapeHtml(prData.requester_name || '')}</span>
+            </div>
+            <div class="pr-doc-sign-line">
+              <span class="pr-doc-sign-line-label">ผู้ตรวจสอบ:</span>
+              <span class="pr-doc-sign-line-val">${escapeHtml(prData.reviewer_name || '')}</span>
+            </div>
+            <div class="pr-doc-sign-line" style="margin-bottom:0;">
+              <span class="pr-doc-sign-line-label">อนุมัติโดย:</span>
+              <span class="pr-doc-sign-line-val">${escapeHtml(prData.approver_name || '')}</span>
+            </div>
           </div>
+
+          <div class="pr-doc-sign-col">
+            <div class="pr-doc-sign-line">
+              <span class="pr-doc-sign-line-label" style="width:82px;">แผนกจัดซื้อ:</span>
+              <span class="pr-doc-sign-line-val">${escapeHtml(prData.purchasing_officer_name || '')}</span>
+            </div>
+            <div class="pr-doc-sign-line" style="margin-bottom:0;">
+              <span class="pr-doc-sign-line-label" style="width:45px; text-align:left;">วันที่:</span>
+              <span class="pr-doc-sign-line-val">${escapeHtml(formatPoDocDate(prData.purchasing_date))}</span>
+            </div>
+          </div>
+
+          <div class="pr-doc-sign-col">
+            <div class="pr-doc-sign-line">
+              <span class="pr-doc-sign-line-label" style="width:75px;">แผนกบัญชี:</span>
+              <span class="pr-doc-sign-line-val">${escapeHtml(prData.accounting_officer_name || '')}</span>
+            </div>
+            <div class="pr-doc-sign-line" style="margin-bottom:0;">
+              <span class="pr-doc-sign-line-label" style="width:45px; text-align:left;">วันที่:</span>
+              <span class="pr-doc-sign-line-val">${escapeHtml(formatPoDocDate(prData.accounting_date))}</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="po-doc-footer-meta" style="margin-top:4px;">
+          <div>${escapeHtml(prData.effective_date || 'Effective date : 11/11/2026')}</div>
+          <div>${escapeHtml(prData.form_code || 'FM-PU-01 / Rev.06')}</div>
         </div>
       </div>
+    `;
+  }
 
-      <table class="pr-doc-table">
-        <thead>
-          <tr>
-            <th colspan="5" style="border:none; background:transparent;"></th>
-            <th colspan="2" class="pr-doc-purchasing-only-header">สำหรับแผนกจัดซื้อเท่านั้น</th>
-          </tr>
-          <tr>
-            <th style="width:6%;">ลำดับที่</th>
-            <th style="width:30%;">รายการ</th>
-            <th style="width:22%;">วัตถุประสงค์</th>
-            <th style="width:12%;">วันที่ต้องการ<br/>ใช้งาน</th>
-            <th style="width:10%;">ปริมาณ</th>
-            <th style="width:10%;" class="pr-doc-purchasing-col">ราคาต่อหน่วย<br/>ที่สั่งซื้อจริง</th>
-            <th style="width:10%;">จำนวนเงิน<br/>รวมทั้งสิ้น</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${rowsHtml}
-          <!-- Footer Rows inside PR Table (8 Purpose Checkboxes + Purchasing Totals) -->
-          <tr>
-            <td colspan="5" style="padding:2px 4px;">
-              <div class="pr-doc-checkbox-grid">
-                <div>${chkBox('cutting_tools', 'Cutting Tools. (Mass, Make to order)')}</div>
-                <div>${chkBox('consumable', 'วัสดุสิ้นเปลือง')}</div>
-              </div>
-            </td>
-            <td rowspan="3" class="pr-doc-purchasing-col" style="text-align:right; font-weight:700; vertical-align:middle;">รวม</td>
-            <td rowspan="3" style="text-align:right; font-weight:700; color:#1d4ed8; vertical-align:middle;">
-              ${showPoTotals ? formatMoney(subTotalVal) : ''}
-            </td>
-          </tr>
-          <tr>
-            <td colspan="5" style="padding:2px 4px;">
-              <div class="pr-doc-checkbox-grid">
-                <div>${chkBox('replacement', 'ทดแทน (เสื่อมสภาพ, หมด Tool life)')}</div>
-                <div>${chkBox('machine_oil', 'น้ำมันเครื่องจักร')}</div>
-              </div>
-            </td>
-          </tr>
-          <tr>
-            <td colspan="5" style="padding:2px 4px;">
-              <div class="pr-doc-checkbox-grid">
-                <div>${chkBox('new_investment', 'ลงทุนใหม่ (งานใหม่, Improvement)')}</div>
-                <div>${chkBox('material', "Mat'l")}</div>
-              </div>
-            </td>
-          </tr>
-          <tr>
-            <td colspan="5" style="padding:2px 4px;">
-              <div class="pr-doc-checkbox-grid">
-                <div>${chkBox('make_to_order', 'งานจ้างทำ (Make to order)')}</div>
-                <div></div>
-              </div>
-            </td>
-            <td class="pr-doc-purchasing-col" style="text-align:right; font-weight:600;">ภาษีมูลค่าเพิ่ม 7%</td>
-            <td style="text-align:right; font-weight:600; color:#1d4ed8;">
-              ${showPoTotals ? formatMoney(vatVal) : ''}
-            </td>
-          </tr>
-          <tr>
-            <td colspan="5" style="padding:2px 4px;">
-              <div class="pr-doc-checkbox-grid">
-                <div>${chkBox('ng', 'NG')}</div>
-                <div></div>
-              </div>
-            </td>
-            <td class="pr-doc-purchasing-col" style="text-align:right; font-weight:700;">รวมทั้งสิ้น</td>
-            <td style="text-align:right; font-weight:700; color:#1d4ed8;">
-              ${showPoTotals ? formatMoney(grandVal) : ''}
-            </td>
-          </tr>
-        </tbody>
-      </table>
-
-      <div class="pr-doc-sign-grid">
-        <div class="pr-doc-sign-col">
-          <div class="pr-doc-sign-line">
-            <span class="pr-doc-sign-line-label">ผู้ขอซื้อ:</span>
-            <span class="pr-doc-sign-line-val">${escapeHtml(prData.requester_name || '')}</span>
-          </div>
-          <div class="pr-doc-sign-line">
-            <span class="pr-doc-sign-line-label">ผู้ตรวจสอบ:</span>
-            <span class="pr-doc-sign-line-val">${escapeHtml(prData.reviewer_name || '')}</span>
-          </div>
-          <div class="pr-doc-sign-line" style="margin-bottom:0;">
-            <span class="pr-doc-sign-line-label">อนุมัติโดย:</span>
-            <span class="pr-doc-sign-line-val">${escapeHtml(prData.approver_name || '')}</span>
-          </div>
-        </div>
-
-        <div class="pr-doc-sign-col">
-          <div class="pr-doc-sign-line">
-            <span class="pr-doc-sign-line-label" style="width:82px;">แผนกจัดซื้อ:</span>
-            <span class="pr-doc-sign-line-val">${escapeHtml(prData.purchasing_officer_name || '')}</span>
-          </div>
-          <div class="pr-doc-sign-line" style="margin-bottom:0;">
-            <span class="pr-doc-sign-line-label" style="width:45px; text-align:left;">วันที่:</span>
-            <span class="pr-doc-sign-line-val">${escapeHtml(formatPoDocDate(prData.purchasing_date))}</span>
-          </div>
-        </div>
-
-        <div class="pr-doc-sign-col">
-          <div class="pr-doc-sign-line">
-            <span class="pr-doc-sign-line-label" style="width:75px;">แผนกบัญชี:</span>
-            <span class="pr-doc-sign-line-val">${escapeHtml(prData.accounting_officer_name || '')}</span>
-          </div>
-          <div class="pr-doc-sign-line" style="margin-bottom:0;">
-            <span class="pr-doc-sign-line-label" style="width:45px; text-align:left;">วันที่:</span>
-            <span class="pr-doc-sign-line-val">${escapeHtml(formatPoDocDate(prData.accounting_date))}</span>
-          </div>
-        </div>
-      </div>
-
-      <div class="po-doc-footer-meta" style="margin-top:6px;">
-        <div>${escapeHtml(prData.effective_date || 'Effective date : 11/11/2026')}</div>
-        <div>${escapeHtml(prData.form_code || 'FM-PU-01 / Rev.06')}</div>
-      </div>
-    </div>
-  `;
+  return pagesHtml;
 }
 
 // ==========================================================================
@@ -1501,17 +1588,22 @@ function refreshCreatePrLivePreview() {
   const scaler = document.getElementById('create-pr-live-preview-scaler');
   if (!viewport || !scaler || !STATE.prForm) return;
 
-  scaler.innerHTML = buildOfficialPrDocumentHtml(STATE.prForm);
+  const docHtml = buildOfficialPrDocumentHtml(STATE.prForm);
+  scaler.innerHTML = docHtml;
+  setPrintDocumentHtml(docHtml, 'pr');
+
   const paperEl = scaler.querySelector('.pr-paper');
   if (!paperEl) return;
 
   const availWidth = Math.max(320, viewport.clientWidth - 24);
-  const paperWidthPx = 1047; // 277mm landscape
+  const paperWidthPx = paperEl.offsetWidth || 1047; // 277mm landscape
   const scale = Math.min(1, availWidth / paperWidthPx);
+  scaler.style.transform = 'none';
+  scaler.style.width = `${paperWidthPx}px`;
+  scaler.style.height = 'auto';
+  const naturalHeight = scaler.scrollHeight || paperEl.offsetHeight || 720;
   scaler.style.transform = `scale(${scale.toFixed(4)})`;
   scaler.style.transformOrigin = 'top left';
-  scaler.style.width = `${paperWidthPx}px`;
-  const naturalHeight = paperEl.offsetHeight || 725;
   scaler.style.height = `${Math.ceil(naturalHeight * scale)}px`;
 }
 
@@ -1549,7 +1641,9 @@ async function openPrPdfModal(prId) {
 
 function openPrPdfModalWithObject(pr) {
   STATE.currentViewingPr = pr;
-  document.getElementById('pr-modal-title').textContent = `เอกสารใบขอซื้อ (PR): ${pr.pr_number || 'ตัวอย่าง'}`;
+  const totalPages = paginatePrItems(pr.items).length;
+  const pageSuffix = totalPages > 1 ? ` (${totalPages} หน้า)` : '';
+  document.getElementById('pr-modal-title').textContent = `เอกสารใบขอซื้อ (PR): ${pr.pr_number || 'ตัวอย่าง'}${pageSuffix}`;
   document.getElementById('pr-modal-status-badge').innerHTML = statusBadgeHtml(pr.status || 'OPEN');
 
   const actionsEl = document.getElementById('pr-modal-actions');
@@ -1571,14 +1665,14 @@ function openPrPdfModalWithObject(pr) {
 
   const docHtml = buildOfficialPrDocumentHtml(pr);
   document.getElementById('pr-pdf-preview-body').innerHTML = docHtml;
-  document.getElementById('print-po-container').innerHTML = docHtml;
+  setPrintDocumentHtml(docHtml, 'pr');
   document.getElementById('pr-pdf-modal').classList.add('open');
 }
 
 function printCurrentPr() {
   if (!STATE.currentViewingPr) return;
   const docHtml = buildOfficialPrDocumentHtml(STATE.currentViewingPr);
-  document.getElementById('print-po-container').innerHTML = docHtml;
+  setPrintDocumentHtml(docHtml, 'pr');
   window.print();
 }
 
@@ -1825,7 +1919,9 @@ function refreshCreatePoLivePreview() {
     ...STATE.poForm,
     approval_status: STATE.poForm.approval_status || 'DRAFT'
   };
-  scaler.innerHTML = buildOfficialPoDocumentHtml(poPreviewData);
+  const poDocHtml = buildOfficialPoDocumentHtml(poPreviewData);
+  scaler.innerHTML = poDocHtml;
+  setPrintDocumentHtml(poDocHtml, 'po');
 
   const paperEl = scaler.querySelector('.po-paper');
   if (!paperEl) return;
@@ -2602,14 +2698,14 @@ function openPoPdfModalWithObject(po) {
 
   const docHtml = buildOfficialPoDocumentHtml(po);
   document.getElementById('po-pdf-preview-body').innerHTML = docHtml;
-  document.getElementById('print-po-container').innerHTML = docHtml;
+  setPrintDocumentHtml(docHtml, 'po');
   document.getElementById('po-pdf-modal').classList.add('open');
 }
 
 function printCurrentPo() {
   if (!STATE.currentViewingPo) return;
   const docHtml = buildOfficialPoDocumentHtml(STATE.currentViewingPo);
-  document.getElementById('print-po-container').innerHTML = docHtml;
+  setPrintDocumentHtml(docHtml, 'po');
   window.print();
 }
 
