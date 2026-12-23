@@ -705,28 +705,32 @@ table.data-table tr:hover td {
   min-height: 296mm;
   background: #ffffff;
   color: #000000;
-  padding: 11mm 12mm 10mm 12mm;
+  padding: 9mm 11mm;
   box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35);
   font-family: 'Sarabun', 'Cordia New', 'Angsana New', Tahoma, sans-serif;
   font-size: 13px;
-  line-height: 1.38;
+  line-height: 1.35;
   position: relative;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
 }
 
+.po-paper + .po-paper {
+  margin-top: 24px;
+}
+
 /* 1. Top Company Header */
 .po-doc-top {
   display: flex;
   align-items: center;
-  gap: 18px;
-  margin-bottom: 10px;
+  gap: 16px;
+  margin-bottom: 7px;
 }
 
 .po-doc-logo {
-  width: 150px;
-  height: 78px;
+  width: 142px;
+  height: 70px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -734,8 +738,8 @@ table.data-table tr:hover td {
 }
 
 .po-doc-logo img {
-  max-width: 145px;
-  max-height: 76px;
+  max-width: 138px;
+  max-height: 68px;
   object-fit: contain;
 }
 
@@ -763,7 +767,7 @@ table.data-table tr:hover td {
   display: flex;
   justify-content: space-between;
   gap: 14px;
-  margin-bottom: 8px;
+  margin-bottom: 6px;
   font-size: 13px;
 }
 
@@ -773,7 +777,7 @@ table.data-table tr:hover td {
 
 .po-doc-vendor-row {
   display: flex;
-  margin-bottom: 3px;
+  margin-bottom: 2.5px;
   align-items: baseline;
 }
 
@@ -781,6 +785,7 @@ table.data-table tr:hover td {
   width: 72px;
   flex-shrink: 0;
   font-weight: 500;
+  white-space: nowrap;
 }
 
 .po-doc-vendor-val {
@@ -802,7 +807,7 @@ table.data-table tr:hover td {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
-  margin-bottom: 4px;
+  margin-bottom: 3px;
 }
 
 .po-doc-title {
@@ -812,12 +817,14 @@ table.data-table tr:hover td {
 
 .po-doc-page-no {
   font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 .po-doc-num-row {
   display: flex;
   align-items: baseline;
-  margin-bottom: 3px;
+  margin-bottom: 2.5px;
 }
 
 .po-doc-num-label {
@@ -825,6 +832,7 @@ table.data-table tr:hover td {
   text-align: right;
   padding-right: 10px;
   flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .po-doc-num-val {
@@ -832,7 +840,7 @@ table.data-table tr:hover td {
   text-align: center;
   border-bottom: 1px solid #000;
   padding-bottom: 1px;
-  min-height: 19px;
+  min-height: 18px;
   font-weight: 600;
 }
 
@@ -841,7 +849,7 @@ table.data-table tr:hover td {
   display: grid;
   grid-template-columns: 51% 16% 33%;
   border: 1.3px solid #000;
-  margin-bottom: 7px;
+  margin-bottom: 6px;
   font-size: 13px;
 }
 
@@ -901,12 +909,18 @@ table.data-table tr:hover td {
   border-collapse: collapse;
   border: 1.3px solid #000;
   font-size: 13px;
+  flex: 1;
+}
+
+.po-doc-table thead tr,
+.po-doc-table tfoot tr {
+  height: 1px;
 }
 
 .po-doc-table thead th {
   border-right: 1.2px solid #000;
   border-bottom: 3px double #000;
-  padding: 5px 6px;
+  padding: 4px 6px;
   text-align: center;
   font-weight: 700;
   vertical-align: middle;
@@ -915,8 +929,9 @@ table.data-table tr:hover td {
 
 .po-doc-table tbody td {
   border-right: 1.2px solid #000;
-  padding: 4px 7px;
-  height: 25px;
+  padding: 3px 7px;
+  height: 22px;
+  line-height: 1.24;
   vertical-align: middle;
 }
 
@@ -971,6 +986,7 @@ table.data-table tr:hover td {
   border-top: 1.3px solid #000;
   text-align: center;
   font-weight: 700;
+  white-space: nowrap;
 }
 
 .po-doc-bahttext-val {
@@ -1003,29 +1019,29 @@ table.data-table tr:hover td {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  margin-top: 8px;
+  margin-top: 6px;
   gap: 12px;
 }
 
 .po-doc-remarks {
   width: 53%;
   font-size: 12.5px;
-  line-height: 1.48;
+  line-height: 1.42;
 }
 
 .po-doc-remarks-title {
   text-decoration: underline;
   font-weight: 600;
-  margin-bottom: 3px;
+  margin-bottom: 2px;
 }
 
 .po-doc-sign-box {
   width: 46%;
   border: 1.8px solid #000;
-  padding: 6px 12px 8px;
+  padding: 5px 12px 7px;
   font-size: 13px;
   position: relative;
-  min-height: 92px;
+  min-height: 88px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -1072,7 +1088,7 @@ table.data-table tr:hover td {
   display: flex;
   justify-content: space-between;
   font-size: 12px;
-  margin-top: 8px;
+  margin-top: 5px;
 }
 
 /* ==========================================================================
@@ -1379,10 +1395,25 @@ table.data-table tr:hover td {
   }
   #print-po-container .po-paper {
     box-shadow: none !important;
-    margin: 0 auto !important;
-    width: 210mm !important;
-    min-height: 296mm !important;
-    padding: 10mm 12mm !important;
+    margin: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    min-height: 272mm !important;
+    padding: 1mm 1.5mm !important;
+    box-sizing: border-box !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  #print-po-container .po-paper + .po-paper {
+    margin-top: 0 !important;
+  }
+  #print-po-container .po-paper:not(:last-child) {
+    break-after: page;
+    page-break-after: always;
+  }
+  #print-po-container .po-paper:last-child {
+    break-after: auto;
+    page-break-after: auto;
   }
   #print-po-container .pr-paper {
     box-shadow: none !important;

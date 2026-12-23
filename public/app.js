@@ -472,52 +472,67 @@ function renderCurrentTab() {
 
 // ==========================================================================
 // 3. Official PO Document Renderer (FM-PU-02 / Rev.00)
+//    - Fits 100% on 1 A4 Portrait page at Scale 100% (Default Margins)
+//    - Repeats full PO format across pages when items exceed 12 rows per page
 // ==========================================================================
+
+const PO_ROWS_PER_PAGE = 12;
+const PO_MAX_VISUAL_LINES_PER_PAGE = 24;
+
+function estimatePoItemVisualLines(it) {
+  if (!it) return 1;
+  return Math.max(1, Math.ceil(String(it.item_name_snapshot || '').length / 45));
+}
+
+function estimatePoRemarkVisualLines(remarkLines) {
+  if (!Array.isArray(remarkLines) || remarkLines.length === 0) return 0;
+  return remarkLines.reduce((sum, line) => sum + Math.max(1, Math.ceil(String(line).length / 56)), 0);
+}
+
+function paginatePoItems(items, remarkLines = []) {
+  const list = Array.isArray(items) ? items : [];
+  const extraRemarkLines = Math.max(0, estimatePoRemarkVisualLines(remarkLines) - 5);
+  const maxVisualLines = Math.max(PO_ROWS_PER_PAGE, PO_MAX_VISUAL_LINES_PER_PAGE - extraRemarkLines);
+
+  if (list.length === 0) {
+    return [{ entries: [], visualLines: 0, maxVisualLines }];
+  }
+
+  const pages = [];
+  let currentEntries = [];
+  let currentVisualLines = 0;
+
+  list.forEach((it, idx) => {
+    const estLines = estimatePoItemVisualLines(it);
+    if (
+      currentEntries.length >= PO_ROWS_PER_PAGE ||
+      (currentEntries.length > 0 && currentVisualLines + estLines > maxVisualLines)
+    ) {
+      pages.push({ entries: currentEntries, visualLines: currentVisualLines, maxVisualLines });
+      currentEntries = [];
+      currentVisualLines = 0;
+    }
+    currentEntries.push({ item: it, globalIndex: idx });
+    currentVisualLines += estLines;
+  });
+
+  if (currentEntries.length > 0) {
+    pages.push({ entries: currentEntries, visualLines: currentVisualLines, maxVisualLines });
+  }
+  return pages;
+}
 
 function buildOfficialPoDocumentHtml(poData, settingsOverride = null) {
   const s = settingsOverride || STATE.settings || {};
   const items = Array.isArray(poData.items) ? poData.items : [];
-  const minRows = 12;
-  const totalRows = Math.max(minRows, items.length);
-
-  let rowsHtml = '';
-  for (let i = 0; i < totalRows; i++) {
-    const it = items[i];
-    if (it) {
-      const discText = Number(it.line_discount || 0) > 0 ? formatMoney(it.line_discount) : '-';
-      rowsHtml += `
-        <tr>
-          <td style="text-align:center;">${i + 1}</td>
-          <td>${escapeHtml(it.item_name_snapshot || '')}</td>
-          <td>
-            <div class="po-doc-qty-cell">
-              <span>${Number(it.quantity || 0).toLocaleString('en-US')}</span>
-              <span>${escapeHtml(it.unit || 'PCS')}</span>
-            </div>
-          </td>
-          <td style="text-align:right;">${formatMoney(it.unit_price)}</td>
-          <td style="text-align:center;">${discText}</td>
-          <td style="text-align:right;">${formatMoney(it.line_total)}</td>
-        </tr>
-      `;
-    } else {
-      rowsHtml += `
-        <tr>
-          <td>&nbsp;</td>
-          <td>&nbsp;</td>
-          <td>&nbsp;</td>
-          <td>&nbsp;</td>
-          <td>&nbsp;</td>
-          <td>&nbsp;</td>
-        </tr>
-      `;
-    }
-  }
 
   const remarksText = (poData.remarks !== undefined && poData.remarks !== '')
     ? poData.remarks
     : (s.default_remarks || '');
   const remarkLines = String(remarksText).split('\n').filter(Boolean);
+
+  const pages = paginatePoItems(items, remarkLines);
+  const totalPages = pages.length;
 
   const isApproved = poData.approval_status === 'APPROVED';
   const sigImgSrc = isApproved
@@ -531,168 +546,219 @@ function buildOfficialPoDocumentHtml(poData, settingsOverride = null) {
   const vatRate = poData.vat_rate !== undefined ? Number(poData.vat_rate) : 7;
   const amountWords = poData.amount_text_th || thaiBahtText(poData.grand_total);
 
-  return `
-    <div class="po-paper">
-      <div class="po-doc-top">
-        <div class="po-doc-logo">
-          ${s.company_logo ? `<img src="${s.company_logo}" alt="Company Logo" />` : '<div style="font-weight:bold;color:#1d4ed8;">N.E.S</div>'}
-        </div>
-        <div class="po-doc-company">
-          <div class="po-doc-company-name">${escapeHtml(s.company_name || '')}</div>
-          <div class="po-doc-company-addr">${escapeHtml(s.company_address || '')}</div>
-          <div class="po-doc-company-contact">
-            Tel. ${escapeHtml(s.company_tel || '')} &nbsp; Fax. ${escapeHtml(s.company_fax || '')} &nbsp; เลขประจำตัวผู้เสียภาษีอากร ${escapeHtml(s.company_tax_id || '')}
-          </div>
-        </div>
-      </div>
+  let pagesHtml = '';
 
-      <div class="po-doc-meta">
-        <div class="po-doc-vendor-side">
-          <div class="po-doc-vendor-row">
-            <div class="po-doc-vendor-label">ผู้ขาย :</div>
-            <div class="po-doc-vendor-val" style="font-weight:700;">${escapeHtml(poData.vendor_name_snapshot || '')}</div>
+  for (let pageIdx = 0; pageIdx < totalPages; pageIdx++) {
+    const pageObj = pages[pageIdx];
+    const pageEntries = pageObj.entries;
+    const isLastPage = pageIdx === totalPages - 1;
+    const blankRowCount = Math.max(
+      0,
+      Math.min(
+        PO_ROWS_PER_PAGE - pageEntries.length,
+        pageObj.maxVisualLines - pageObj.visualLines
+      )
+    );
+
+    let rowsHtml = '';
+    for (let slot = 0; slot < pageEntries.length; slot++) {
+      const { item: it, globalIndex } = pageEntries[slot];
+      const discText = Number(it.line_discount || 0) > 0 ? formatMoney(it.line_discount) : '-';
+      rowsHtml += `
+        <tr class="po-doc-item-row">
+          <td style="text-align:center;">${globalIndex + 1}</td>
+          <td>${escapeHtml(it.item_name_snapshot || '')}</td>
+          <td style="white-space:nowrap;">
+            <div class="po-doc-qty-cell">
+              <span>${Number(it.quantity || 0).toLocaleString('en-US')}</span>
+              <span>${escapeHtml(it.unit || 'PCS')}</span>
+            </div>
+          </td>
+          <td style="text-align:right; white-space:nowrap;">${formatMoney(it.unit_price)}</td>
+          <td style="text-align:center; white-space:nowrap;">${discText}</td>
+          <td style="text-align:right; border-right:none; white-space:nowrap;">${formatMoney(it.line_total)}</td>
+        </tr>
+      `;
+    }
+
+    for (let b = 0; b < blankRowCount; b++) {
+      rowsHtml += `
+        <tr class="po-doc-item-row">
+          <td>&nbsp;</td>
+          <td>&nbsp;</td>
+          <td>&nbsp;</td>
+          <td>&nbsp;</td>
+          <td>&nbsp;</td>
+          <td style="border-right:none;">&nbsp;</td>
+        </tr>
+      `;
+    }
+
+    pagesHtml += `
+      <div class="po-paper">
+        <div class="po-doc-top">
+          <div class="po-doc-logo">
+            ${s.company_logo ? `<img src="${s.company_logo}" alt="Company Logo" />` : '<div style="font-weight:bold;color:#1d4ed8;">N.E.S</div>'}
           </div>
-          <div class="po-doc-vendor-row">
-            <div class="po-doc-vendor-label">ที่อยู่ :</div>
-            <div class="po-doc-vendor-val">${escapeHtml(poData.vendor_address_snapshot || '')}</div>
-          </div>
-          <div class="po-doc-vendor-row">
-            <div class="po-doc-vendor-label">โทรศัพท์ :</div>
-            <div class="po-doc-vendor-split">
-              <span style="min-width:130px;">${escapeHtml(poData.vendor_tel_snapshot || '-')}</span>
-              <span>Fax: ${escapeHtml(poData.vendor_fax_snapshot || '-')}</span>
+          <div class="po-doc-company">
+            <div class="po-doc-company-name">${escapeHtml(s.company_name || '')}</div>
+            <div class="po-doc-company-addr">${escapeHtml(s.company_address || '')}</div>
+            <div class="po-doc-company-contact">
+              Tel. ${escapeHtml(s.company_tel || '')} &nbsp; Fax. ${escapeHtml(s.company_fax || '')} &nbsp; เลขประจำตัวผู้เสียภาษีอากร ${escapeHtml(s.company_tax_id || '')}
             </div>
           </div>
-          <div class="po-doc-vendor-row">
-            <div class="po-doc-vendor-label">ผู้ติดต่อ :</div>
-            <div class="po-doc-vendor-split">
-              <span style="min-width:130px;">${escapeHtml(poData.vendor_contact_name || '-')}</span>
-              <span>email : ${escapeHtml(poData.vendor_contact_email || '-')}</span>
+        </div>
+
+        <div class="po-doc-meta">
+          <div class="po-doc-vendor-side">
+            <div class="po-doc-vendor-row">
+              <div class="po-doc-vendor-label">ผู้ขาย :</div>
+              <div class="po-doc-vendor-val" style="font-weight:700;">${escapeHtml(poData.vendor_name_snapshot || '')}</div>
             </div>
-          </div>
-        </div>
-
-        <div class="po-doc-right-side">
-          <div class="po-doc-title-row">
-            <div class="po-doc-title">ใบสั่งซื้อ (PO)</div>
-            <div class="po-doc-page-no">หน้า 1/1</div>
-          </div>
-          <div class="po-doc-num-row">
-            <div class="po-doc-num-label">เลขที่</div>
-            <div class="po-doc-num-val">${escapeHtml(poData.po_number || '')}</div>
-          </div>
-          <div class="po-doc-num-row">
-            <div class="po-doc-num-label">วันที่</div>
-            <div class="po-doc-num-val">${escapeHtml(formatPoDocDate(poData.po_date))}</div>
-          </div>
-          <div class="po-doc-num-row">
-            <div class="po-doc-num-label">เลขที่ Quotation</div>
-            <div class="po-doc-num-val">${escapeHtml(poData.quotation_ref || '-')}</div>
-          </div>
-          <div class="po-doc-num-row">
-            <div class="po-doc-num-label">เลขที่ PR</div>
-            <div class="po-doc-num-val">${escapeHtml(poData.pr_number || '-')}</div>
-          </div>
-        </div>
-      </div>
-
-      <div class="po-doc-delivery-box">
-        <div class="po-doc-deliv-col1">
-          <div class="po-doc-deliv-line">
-            <span class="po-doc-deliv-label">สถานที่ส่งของ</span>
-            <span class="po-doc-deliv-val-dashed">${escapeHtml(poData.delivery_location || '')}</span>
-          </div>
-          <div class="po-doc-deliv-line">
-            <span class="po-doc-deliv-label">ติดต่อ :</span>
-            <span style="flex:1; text-align:center;">${escapeHtml(poData.delivery_contact || '')}</span>
-          </div>
-        </div>
-        <div class="po-doc-deliv-col2">
-          <div>กำหนดส่งของ</div>
-          <div class="po-doc-deliv-date">${escapeHtml(formatPoDocDate(poData.delivery_date))}</div>
-        </div>
-        <div class="po-doc-deliv-col3">
-          <div>เงื่อนไขการชำระเงิน</div>
-          <div style="font-weight:600;">${escapeHtml(poData.payment_term || '')}</div>
-        </div>
-      </div>
-
-      <table class="po-doc-table">
-        <thead>
-          <tr>
-            <th style="width:7%;">ลำดับที่</th>
-            <th style="width:45%;">รายการ</th>
-            <th style="width:13%;">จำนวน</th>
-            <th style="width:12%;">ราคา/หน่วย<br/>(บาท)</th>
-            <th style="width:9%;">ส่วนลด</th>
-            <th style="width:14%; border-right:none;">จำนวนเงิน (บาท)</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${rowsHtml}
-        </tbody>
-        <tfoot>
-          <tr>
-            <td colspan="3" rowspan="4" class="po-doc-confirm-cell">
-              <div class="po-doc-confirm-line1">${escapeHtml(s.confirm_box_line1 || 'กรุณาเซ็นรับ และ SCAN PO กลับทุกครั้งด้วยค่ะ')}</div>
-              <div class="po-doc-confirm-line2">${escapeHtml(s.confirm_box_line2 || 'PLEASE CONFIRM BY EMAIL')}</div>
-              <div class="po-doc-sign-lines">
-                <div class="po-doc-sign-block">${escapeHtml(s.confirm_sign_label || 'SIGN')}</div>
-                <div class="po-doc-sign-block">${escapeHtml(s.confirm_date_label || 'DATE')}</div>
+            <div class="po-doc-vendor-row">
+              <div class="po-doc-vendor-label">ที่อยู่ :</div>
+              <div class="po-doc-vendor-val">${escapeHtml(poData.vendor_address_snapshot || '')}</div>
+            </div>
+            <div class="po-doc-vendor-row">
+              <div class="po-doc-vendor-label">โทรศัพท์ :</div>
+              <div class="po-doc-vendor-split">
+                <span style="min-width:130px;">${escapeHtml(poData.vendor_tel_snapshot || '-')}</span>
+                <span>Fax: ${escapeHtml(poData.vendor_fax_snapshot || '-')}</span>
               </div>
-            </td>
-            <td colspan="2" class="po-doc-sum-label po-doc-sum-first">รวม</td>
-            <td class="po-doc-sum-val po-doc-sum-first" style="border-right:none;">${formatMoney(poData.sub_total)}</td>
-          </tr>
-          <tr>
-            <td colspan="2" class="po-doc-sum-label">ส่วนลดพิเศษ</td>
-            <td class="po-doc-sum-val" style="border-right:none;">${specDiscVal > 0 ? formatMoney(specDiscVal) : '-'}</td>
-          </tr>
-          <tr>
-            <td colspan="2" class="po-doc-sum-label">มูลค่าสินค้า / บริการสุทธิ</td>
-            <td class="po-doc-sum-val" style="border-right:none;">${formatMoney(poData.net_total)}</td>
-          </tr>
-          <tr>
-            <td colspan="2" class="po-doc-sum-label">ภาษีมูลค่าเพิ่ม ${vatRate}%</td>
-            <td class="po-doc-sum-val" style="border-right:none;">${formatMoney(poData.vat_amount)}</td>
-          </tr>
-          <tr>
-            <td class="po-doc-bahttext-label">รวมเงิน</td>
-            <td colspan="2" class="po-doc-bahttext-val">${escapeHtml(amountWords)}</td>
-            <td colspan="2" class="po-doc-sum-label po-doc-sum-grand">รวมทั้งสิ้น</td>
-            <td class="po-doc-sum-val po-doc-sum-grand" style="border-right:none;">${formatMoney(poData.grand_total)}</td>
-          </tr>
-        </tfoot>
-      </table>
-
-      <div class="po-doc-bottom">
-        <div class="po-doc-remarks">
-          <div class="po-doc-remarks-title">หมายเหตุ</div>
-          ${remarkLines.map(line => `<div>${escapeHtml(line)}</div>`).join('')}
-        </div>
-
-        <div class="po-doc-sign-box">
-          <div class="po-doc-sign-company">ในนาม ${escapeHtml(s.company_name || 'บริษัท นวพล เอ็นจิเนียริ่ง แอนด์ ซัพพลาย จำกัด')}</div>
-          <div class="po-doc-sign-area">
-            <span>ผู้มีอำนาจลงนาม</span>
-            ${isApproved && sigImgSrc
-              ? `<img src="${sigImgSrc}" class="po-doc-sign-img" alt="Authorized Signature" />`
-              : `<span class="no-print" style="margin-left:18px; font-size:11.5px; color:#b45309; background:#fef3c7; padding:2px 8px; border-radius:4px;">(รออนุมัติ - วาดลายเซ็นเมื่อกด Approve)</span>`
-            }
+            </div>
+            <div class="po-doc-vendor-row">
+              <div class="po-doc-vendor-label">ผู้ติดต่อ :</div>
+              <div class="po-doc-vendor-split">
+                <span style="min-width:130px;">${escapeHtml(poData.vendor_contact_name || '-')}</span>
+                <span>email : ${escapeHtml(poData.vendor_contact_email || '-')}</span>
+              </div>
+            </div>
           </div>
-          <div class="po-doc-sign-date-row">
-            <span>วันที่</span>
-            <div class="po-doc-sign-date-val">${escapeHtml(signedDateStr)}</div>
+
+          <div class="po-doc-right-side">
+            <div class="po-doc-title-row">
+              <div class="po-doc-title">ใบสั่งซื้อ (PO)</div>
+              <div class="po-doc-page-no">หน้า ${pageIdx + 1}/${totalPages}</div>
+            </div>
+            <div class="po-doc-num-row">
+              <div class="po-doc-num-label">เลขที่</div>
+              <div class="po-doc-num-val">${escapeHtml(poData.po_number || '')}</div>
+            </div>
+            <div class="po-doc-num-row">
+              <div class="po-doc-num-label">วันที่</div>
+              <div class="po-doc-num-val">${escapeHtml(formatPoDocDate(poData.po_date))}</div>
+            </div>
+            <div class="po-doc-num-row">
+              <div class="po-doc-num-label">เลขที่ Quotation</div>
+              <div class="po-doc-num-val">${escapeHtml(poData.quotation_ref || '-')}</div>
+            </div>
+            <div class="po-doc-num-row">
+              <div class="po-doc-num-label">เลขที่ PR</div>
+              <div class="po-doc-num-val">${escapeHtml(poData.pr_number || '-')}</div>
+            </div>
           </div>
         </div>
-      </div>
 
-      <div class="po-doc-footer-meta">
-        <div>${escapeHtml(s.effective_date || 'Effective date : 01/06/2013')}</div>
-        <div>${escapeHtml(s.form_code || 'FM-PU-02 / Rev.00')}</div>
+        <div class="po-doc-delivery-box">
+          <div class="po-doc-deliv-col1">
+            <div class="po-doc-deliv-line">
+              <span class="po-doc-deliv-label">สถานที่ส่งของ</span>
+              <span class="po-doc-deliv-val-dashed">${escapeHtml(poData.delivery_location || '')}</span>
+            </div>
+            <div class="po-doc-deliv-line">
+              <span class="po-doc-deliv-label">ติดต่อ :</span>
+              <span style="flex:1; text-align:center;">${escapeHtml(poData.delivery_contact || '')}</span>
+            </div>
+          </div>
+          <div class="po-doc-deliv-col2">
+            <div>กำหนดส่งของ</div>
+            <div class="po-doc-deliv-date">${escapeHtml(formatPoDocDate(poData.delivery_date))}</div>
+          </div>
+          <div class="po-doc-deliv-col3">
+            <div>เงื่อนไขการชำระเงิน</div>
+            <div style="font-weight:600;">${escapeHtml(poData.payment_term || '')}</div>
+          </div>
+        </div>
+
+        <table class="po-doc-table">
+          <thead>
+            <tr>
+              <th style="width:7.5%; white-space:nowrap;">ลำดับที่</th>
+              <th style="width:44.5%;">รายการ</th>
+              <th style="width:13%;">จำนวน</th>
+              <th style="width:12%;">ราคา/หน่วย<br/>(บาท)</th>
+              <th style="width:9%;">ส่วนลด</th>
+              <th style="width:14%; border-right:none;">จำนวนเงิน<br/>(บาท)</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rowsHtml}
+          </tbody>
+          <tfoot>
+            <tr>
+              <td colspan="3" rowspan="4" class="po-doc-confirm-cell">
+                <div class="po-doc-confirm-line1">${escapeHtml(s.confirm_box_line1 || 'กรุณาเซ็นรับ และ SCAN PO กลับทุกครั้งด้วยค่ะ')}</div>
+                <div class="po-doc-confirm-line2">${escapeHtml(s.confirm_box_line2 || 'PLEASE CONFIRM BY EMAIL')}</div>
+                <div class="po-doc-sign-lines">
+                  <div class="po-doc-sign-block">${escapeHtml(s.confirm_sign_label || 'SIGN')}</div>
+                  <div class="po-doc-sign-block">${escapeHtml(s.confirm_date_label || 'DATE')}</div>
+                </div>
+              </td>
+              <td colspan="2" class="po-doc-sum-label po-doc-sum-first">รวม</td>
+              <td class="po-doc-sum-val po-doc-sum-first" style="border-right:none;">${isLastPage ? formatMoney(poData.sub_total) : ''}</td>
+            </tr>
+            <tr>
+              <td colspan="2" class="po-doc-sum-label">ส่วนลดพิเศษ</td>
+              <td class="po-doc-sum-val" style="border-right:none;">${isLastPage ? (specDiscVal > 0 ? formatMoney(specDiscVal) : '-') : ''}</td>
+            </tr>
+            <tr>
+              <td colspan="2" class="po-doc-sum-label" style="white-space:nowrap;">มูลค่าสินค้า / บริการสุทธิ</td>
+              <td class="po-doc-sum-val" style="border-right:none;">${isLastPage ? formatMoney(poData.net_total) : ''}</td>
+            </tr>
+            <tr>
+              <td colspan="2" class="po-doc-sum-label" style="white-space:nowrap;">ภาษีมูลค่าเพิ่ม ${vatRate}%</td>
+              <td class="po-doc-sum-val" style="border-right:none;">${isLastPage ? formatMoney(poData.vat_amount) : ''}</td>
+            </tr>
+            <tr>
+              <td class="po-doc-bahttext-label">รวมเงิน</td>
+              <td colspan="2" class="po-doc-bahttext-val">${isLastPage ? escapeHtml(amountWords) : `<span style="font-weight:500; font-size:12px;">(ยอดรวมสุทธิแสดงในหน้า ${totalPages}/${totalPages})</span>`}</td>
+              <td colspan="2" class="po-doc-sum-label po-doc-sum-grand" style="white-space:nowrap;">รวมทั้งสิ้น</td>
+              <td class="po-doc-sum-val po-doc-sum-grand" style="border-right:none;">${isLastPage ? formatMoney(poData.grand_total) : ''}</td>
+            </tr>
+          </tfoot>
+        </table>
+
+        <div class="po-doc-bottom">
+          <div class="po-doc-remarks">
+            <div class="po-doc-remarks-title">หมายเหตุ</div>
+            ${remarkLines.map(line => `<div>${escapeHtml(line)}</div>`).join('')}
+          </div>
+
+          <div class="po-doc-sign-box">
+            <div class="po-doc-sign-company">ในนาม ${escapeHtml(s.company_name || 'บริษัท นวพล เอ็นจิเนียริ่ง แอนด์ ซัพพลาย จำกัด')}</div>
+            <div class="po-doc-sign-area">
+              <span>ผู้มีอำนาจลงนาม</span>
+              ${isApproved && sigImgSrc
+                ? `<img src="${sigImgSrc}" class="po-doc-sign-img" alt="Authorized Signature" />`
+                : `<span class="no-print" style="margin-left:18px; font-size:11.5px; color:#b45309; background:#fef3c7; padding:2px 8px; border-radius:4px;">(รออนุมัติ - วาดลายเซ็นเมื่อกด Approve)</span>`
+              }
+            </div>
+            <div class="po-doc-sign-date-row">
+              <span>วันที่</span>
+              <div class="po-doc-sign-date-val">${escapeHtml(signedDateStr)}</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="po-doc-footer-meta">
+          <div>${escapeHtml(s.effective_date || 'Effective date : 01/06/2013')}</div>
+          <div>${escapeHtml(s.form_code || 'FM-PU-02 / Rev.00')}</div>
+        </div>
       </div>
-    </div>
-  `;
+    `;
+  }
+
+  return pagesHtml;
 }
 
 // ==========================================================================
@@ -755,7 +821,7 @@ function setPrintDocumentHtml(docHtml, docType = 'po') {
   if (docType === 'pr') {
     styleEl.textContent = '@page { size: A4 landscape; margin: 5mm 7mm; }';
   } else {
-    styleEl.textContent = '@page { size: A4 portrait; }';
+    styleEl.textContent = '@page { size: A4 portrait; margin: 7mm 9mm; }';
   }
 }
 
@@ -1933,12 +1999,14 @@ function refreshCreatePoLivePreview() {
     scaler.style.height = 'auto';
   } else {
     const availWidth = Math.max(320, viewport.clientWidth - 24);
-    const paperWidthPx = 794;
+    const paperWidthPx = paperEl.offsetWidth || 794;
     const scale = Math.min(1, availWidth / paperWidthPx);
+    scaler.style.transform = 'none';
+    scaler.style.width = `${paperWidthPx}px`;
+    scaler.style.height = 'auto';
+    const naturalHeight = scaler.scrollHeight || paperEl.offsetHeight || 1122;
     scaler.style.transform = `scale(${scale.toFixed(4)})`;
     scaler.style.transformOrigin = 'top left';
-    scaler.style.width = `${paperWidthPx}px`;
-    const naturalHeight = paperEl.offsetHeight || 1122;
     scaler.style.height = `${Math.ceil(naturalHeight * scale)}px`;
   }
 }
@@ -2659,7 +2727,12 @@ async function openPoPdfModal(poId) {
 
 function openPoPdfModalWithObject(po) {
   STATE.currentViewingPo = po;
-  document.getElementById('po-modal-title').textContent = `เอกสารใบสั่งซื้อ: ${po.po_number || 'ตัวอย่างก่อนบันทึก'}`;
+  const s = STATE.settings || {};
+  const remarksText = (po.remarks !== undefined && po.remarks !== '') ? po.remarks : (s.default_remarks || '');
+  const remarkLines = String(remarksText).split('\n').filter(Boolean);
+  const totalPages = paginatePoItems(po.items, remarkLines).length;
+  const pageSuffix = totalPages > 1 ? ` (${totalPages} หน้า)` : '';
+  document.getElementById('po-modal-title').textContent = `เอกสารใบสั่งซื้อ: ${po.po_number || 'ตัวอย่างก่อนบันทึก'}${pageSuffix}`;
   document.getElementById('po-modal-status-badge').innerHTML = statusBadgeHtml(po.approval_status || 'DRAFT');
 
   const prTraceEl = document.getElementById('po-modal-pr-trace-badge');
